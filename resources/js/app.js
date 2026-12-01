@@ -37,6 +37,16 @@ document.addEventListener('livewire:navigated', () => {
     Livewire.hook('element.init', initPrelineElements);
 }, { once: true });
 
+// Preline 2.7 HSSelect bug: its global keydown handler treats Space as "select option",
+// so typing a space in a searchable select's search box selects '' and closes the dropdown.
+// Stop Space from reaching that handler while typing in the search input (the space is still typed).
+document.addEventListener('keydown', (event) => {
+    if (event.code === 'Space' && event.target instanceof HTMLInputElement
+        && event.target.closest('[data-hs-select-dropdown]')) {
+        event.stopPropagation();
+    }
+}, true);
+
 // Keyboard shortcut for document search modal
 document.addEventListener('keydown', (event) => {
     // Check if '/' key is pressed and not in an input/textarea

@@ -81,12 +81,13 @@ return [
     | Employee TAT Viewers
     |--------------------------------------------------------------------------
     |
-    | Employee ids (the "id" in the directory API's employeesList) allowed to
-    | open the Employee TAT report. Comma-separated in .env, e.g. "103,250".
+    | Employee numbers (the "employeeId" in the directory API's employeesList)
+    | allowed to open the Employee TAT report. Comma-separated in .env,
+    | e.g. "06-0077,06-1745".
     |
     */
 
-    'employee_tat_viewers' => array_filter(array_map('intval', explode(',', env('EMPLOYEE_TAT_VIEWERS', '103')))),
+    'employee_tat_viewers' => array_values(array_filter(array_map('trim', explode(',', env('EMPLOYEE_TAT_VIEWERS', '06-0077,06-1745'))))),
 
     /*
     |--------------------------------------------------------------------------

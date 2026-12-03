@@ -11,6 +11,7 @@ use App\Livewire\Inbox\MyPayments;
 use App\Livewire\Inbox\MyPurchaseRequests;
 use App\Livewire\Partials\Navbar;
 use App\Livewire\Report\DocumentStatus;
+use App\Livewire\Report\EmployeeTat;
 use App\Livewire\Report\Employees;
 use App\Livewire\Report\ExternalDocuments;
 use App\Livewire\Report\InternalDocuments;
@@ -77,6 +78,7 @@ Route::middleware(['jwt.auth'])->group(function () {
     Route::get('/report-status-of-internal-documents', InternalDocuments::class);
     Route::get('/report-per-unit', PerUnit::class);
     Route::get('/report-turnaround-time', TurnaroundTime::class);
+    Route::get('/report-employee-tat', EmployeeTat::class);
 
     /** Printing of Report*/
     Route::get('/print-document-status-report', [MiscController::class, 'printDocumentStatusReport'])->name('print.document.status');

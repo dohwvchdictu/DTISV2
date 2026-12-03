@@ -236,7 +236,7 @@
 
                             <div
                                 class="px-6 py-3 border-t border-gray-200 text-xs text-gray-500 dark:border-neutral-700 dark:text-neutral-400">
-                                Working hours: Mon–Fri 8:00–12:00, 13:00–17:00; holidays are not excluded. Covers
+                                Working hours: Mon–Fri 8:00 AM–5:00 PM (9 hours a day, lunch included); holidays are not excluded. Covers
                                 documents created within the selected dates.
                             </div>
                         </div>

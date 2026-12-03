@@ -40,8 +40,8 @@ class EmployeeTat extends Component
     private const ACTION_FORWARDED = 3;
     private const ACTION_CLOSED = 5;
 
-    /** Office hours, in minutes from midnight, Monday to Friday (lunch excluded). */
-    private const WORK_BLOCKS = [[8 * 60, 12 * 60], [13 * 60, 17 * 60]];
+    /** Office hours, in minutes from midnight, Monday to Friday (8:00 AM–5:00 PM, lunch included). */
+    private const WORK_BLOCKS = [[8 * 60, 17 * 60]];
 
     private const SORTABLE = ['documents', 'avg', 'min', 'max', 'sum'];
 
@@ -200,7 +200,7 @@ class EmployeeTat extends Component
             'end' => $this->applied['endDate'] ?? $this->endDate,
         ]));
 
-        return Cache::remember('employee_tat_v1_' . $signature, now()->addMinutes(5), function () {
+        return Cache::remember('employee_tat_v3_' . $signature, now()->addMinutes(5), function () {
             return $this->walkWindows();
         });
     }

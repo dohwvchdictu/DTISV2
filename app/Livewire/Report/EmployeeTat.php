@@ -60,14 +60,30 @@ class EmployeeTat extends Component
 
     /**
      * Only the employees listed in config('app.employee_tat_viewers') may see
-     * this report, matched on the signed-in employee's directory id.
+     * this report, matched on the signed-in employee's employee number
+     * ("employeeId", e.g. 06-0077). If the session copy lacks it, it is read
+     * from the cached employee directory by the employee's id.
      */
     public static function canView(): bool
     {
-        $employeeId = session('user')['id'] ?? null;
+        $user = session('user', []);
+        $employeeNo = $user['employeeId'] ?? null;
 
-        return $employeeId !== null
-            && in_array((int) $employeeId, (array) config('app.employee_tat_viewers'), true);
+        if (($employeeNo === null || $employeeNo === '') && isset($user['id'])) {
+            try {
+                $employeeNo = app(ApiService::class)->lookupEmployee($user['id'])['employee']['employeeId'] ?? null;
+            } catch (\Exception $e) {
+                $employeeNo = null;
+            }
+        }
+
+        if ($employeeNo === null || $employeeNo === '') {
+            return false;
+        }
+
+        $viewers = array_map('strtoupper', (array) config('app.employee_tat_viewers'));
+
+        return in_array(strtoupper(trim((string) $employeeNo)), $viewers, true);
     }
 
     public function mount()

@@ -21,7 +21,7 @@ dependencies.
 ## First run
 
 1. Review [.env.docker](.env.docker) — set real values for `DB_PASSWORD`,
-   `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `API_BASE_URL`, and the mail
+   `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `API_BASE_URL` (see **HRIS API**), and the mail
    settings. The `MYSQL_*` values must match the `DB_*` values (both are read
    from this one file). For a real deployment also regenerate `APP_KEY`.
 
@@ -102,6 +102,30 @@ Laravel is told to trust the proxy's `X-Forwarded-*` headers via
 reachable from outside the Docker network). `SESSION_SECURE_COOKIE=true`
 ensures session cookies are HTTPS-only.
 
+## HRIS API
+
+Sign-in, token refresh, logout and the employee/office directory use the HRIS
+API (`API_BASE_URL=https://hris.dohwv.net/api/`, `HRIS_CLIENT_ID=dtis`).
+
+HRIS uses the DOHWV internal CA. Put that root certificate (PEM, certificate
+only) at `docker/hris-ca/root-ca.pem`; it is mounted at `/etc/ssl/dohwv/` and is
+not committed to git. **Without it nobody can sign in.**
+
+**Check DNS and TLS before switching over.** Build the new image and test from a
+throwaway container, while the running app is left alone:
+
+```sh
+docker compose build app
+docker compose run --rm --no-deps --entrypoint curl app -sS -o /dev/null -w "%{http_code}" --cacert /etc/ssl/dohwv/root-ca.pem -H "X-HRIS-Client: dtis" https://hris.dohwv.net/api/public/get-offices
+```
+
+Run `docker compose up -d` only if it prints `200`. With `LOG_LEVEL=error`, HRIS
+connection failures are not written to the log, so do not rely on it.
+
+To go back to the old API, set `API_BASE_URL=http://192.168.100.44:8081/`,
+**empty `HRIS_CA_BUNDLE`** (a missing CA file fails even plain HTTP calls), and
+run `docker compose up -d`.
+
 ## Troubleshooting
 
 - **`failed to copy: httpReadSeeker ...` or `Interrupted` while pulling** —
@@ -138,9 +162,6 @@ that holds them. Keep `APP_URL` in `.env.docker` equal to the public URL
 - Config is cached at startup, so after editing `.env.docker` you must
   `docker compose up -d` again (recreates the container) — a plain restart of
   Apache is not enough.
-- `API_BASE_URL` defaults to `host.docker.internal:8081`, which points at the
-  machine running Docker. If the offices API runs elsewhere on the network,
-  use its real address (e.g. `http://192.168.100.162:8081/`).
 - Route caching is intentionally skipped because `routes/web.php` registers a
   closure route (`/logout`); convert it to a controller action if you want
   `php artisan route:cache`.

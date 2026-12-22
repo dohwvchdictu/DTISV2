@@ -82,6 +82,9 @@ class LoginPage extends Component
                 'revalidated_at' => time(),
             ]);
 
+            // Server-side only: never put this in a public property.
+            $apiService->storeRefreshCookie($response['refresh_cookie'] ?? null);
+
             // If this employee's photo was cached by an earlier login it can
             // be resolved right away, at no cost.
             if ($cached = EmployeePhoto::cachedUrl($data['employee'])) {
@@ -102,7 +105,7 @@ class LoginPage extends Component
 
         // Count rejected credentials, but not the API being unreachable —
         // nobody should be locked out of retrying because of an outage.
-        if (!in_array($response['error'] ?? null, ['connection_error', 'server_error', 'rate_limited'], true)) {
+        if (!in_array($response['error'] ?? null, ['connection_error', 'server_error', 'rate_limited', 'unexpected_error'], true)) {
             RateLimiter::hit($this->throttleKey(), config('session.login_decay_seconds', 60));
         }
 

@@ -13,6 +13,8 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - app-storage:/var/www/html/storage/app
+      # DOHWV root CA used to verify the HRIS API (HRIS_CA_BUNDLE).
+      - ./docker/hris-ca:/etc/ssl/dohwv:ro
     depends_on:
       db:
         condition: service_healthy

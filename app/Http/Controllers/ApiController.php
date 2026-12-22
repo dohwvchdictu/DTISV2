@@ -2,19 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ApiService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 
 class ApiController extends Controller
 {
     public function fetchOfficeData()
     {
-        // API URL
-        $url = config('services.api.base_url') . 'public/get-offices';
-
         try {
             // Send GET request
-            $response = Http::get($url);
+            $response = app(ApiService::class)->http()->get('public/get-offices');
 
             // Check if the request was successful
             if ($response->successful()) {

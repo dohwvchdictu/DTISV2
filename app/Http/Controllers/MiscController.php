@@ -4,9 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\Log;
+use App\Services\ApiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class MiscController extends Controller
@@ -42,7 +42,7 @@ class MiscController extends Controller
     public function checkApiConnection()
     {
         /** API */
-        $officeResponse = Http::get(config('services.api.base_url') . 'public/get-offices');
+        $officeResponse = app(ApiService::class)->http()->get('public/get-offices');
 
         if(!$officeResponse->ok())
         {
@@ -76,7 +76,7 @@ class MiscController extends Controller
 
         // Ensure responseOffices is loaded
         if (!$this->responseOffices) {
-            $this->responseOffices = Http::get(config('services.api.base_url') . 'public/get-offices')->json();
+            $this->responseOffices = app(ApiService::class)->http()->get('public/get-offices')->json();
         }
 
         $result = array_filter($this->responseOffices['officeList'], function ($office) {

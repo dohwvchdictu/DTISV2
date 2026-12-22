@@ -33,12 +33,9 @@ class JwtMiddleware
         }
 
         // Identity lives in the Laravel session (SESSION_LIFETIME), not the
-        // 5-minute API token. The token is only used once at login to cache
-        // the profile photo, so we no longer refresh it here or log the user
-        // out when it ages — that was the source of the per-request stalls and
-        // the login rate-limit storm. What the session *does* still need is a
-        // ceiling on its own age, and a periodic check that the account behind
-        // it is still valid.
+        // 5-minute API token, which is only used at login to cache the photo.
+        // The session still needs a ceiling on its own age, and a periodic
+        // check that HRIS still accepts its refresh token and lists the account.
         if ($response = $this->enforceAbsoluteLifetime()) {
             return $response;
         }
@@ -85,14 +82,13 @@ class JwtMiddleware
     }
 
     /**
-     * Re-check the signed-in account against the employee directory so an
-     * account that has been removed loses access mid-session, and an office
-     * transfer is picked up without waiting for the user to sign out.
+     * Once per interval: confirm the HRIS refresh token is still accepted, then
+     * re-check the account against the employee directory so a removed account
+     * loses access mid-session and an office transfer is picked up.
      *
-     * Reads the directory through ApiService's existing cache, so this costs
-     * no API call on the overwhelming majority of requests. Anything the
-     * directory cannot answer fails open — an API outage must never sign the
-     * whole office out.
+     * The directory check is still needed because /auth/refresh returns no
+     * employee data. Both fail open — an API outage must never sign the whole
+     * office out.
      */
     protected function revalidateAccount(array $user): ?Response
     {
@@ -113,6 +109,10 @@ class JwtMiddleware
         // Stamp before deciding anything, so a directory outage retries on the
         // next interval instead of on every single request.
         session(['revalidated_at' => time()]);
+
+        if ($response = $this->refreshHrisToken($employeeId)) {
+            return $response;
+        }
 
         if ($employeeId === null) {
             return null;
@@ -175,12 +175,44 @@ class JwtMiddleware
     }
 
     /**
+     * Sessions with no stored cookie (signed in before this existed, or HRIS
+     * sent none) are left to the directory check.
+     */
+    protected function refreshHrisToken($employeeId): ?Response
+    {
+        $api = app(ApiService::class);
+        $cookie = $api->sessionRefreshCookie();
+
+        if ($cookie === null) {
+            return null;
+        }
+
+        $result = $api->refresh($cookie);
+
+        if ($result['status'] === 'expired') {
+            Log::info('HRIS refresh token rejected', ['employee_id' => $employeeId]);
+
+            // Already dead at HRIS, so there is nothing to revoke.
+            session()->forget(ApiService::REFRESH_COOKIE_KEY);
+
+            return $this->endSession('Your HRIS session has ended. Please sign in again.');
+        }
+
+        if ($result['cookie'] !== null) {
+            $api->storeRefreshCookie($result['cookie']);
+        }
+
+        return null;
+    }
+
+    /**
      * Tear the session down and send the user back to the login page with an
      * explanation. The message is flashed *after* invalidate(), which wipes
      * everything already in the session.
      */
     protected function endSession(string $message): Response
     {
+        app(ApiService::class)->logout();
         session()->invalidate();
         session()->regenerateToken();
         session()->flash('error', $message);

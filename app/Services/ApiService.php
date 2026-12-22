@@ -2,21 +2,17 @@
 
 namespace App\Services;
 
-use GuzzleHttp\Client;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 
 class ApiService
 {
-    protected $client;
-
-    public function __construct()
-    {
-        $this->client = new Client([
-            'base_uri' => config('services.api.base_url'),
-            'timeout' => 10.0,
-        ]);
-    }
+    /** Session key holding the user's HRIS refresh cookie, encrypted. */
+    public const REFRESH_COOKIE_KEY = 'hris_refresh_cookie';
 
     /** Once the API rate-limits our (shared) source IP, stop sending
      *  login/refresh calls for this long so the lockout window can clear.
@@ -25,6 +21,23 @@ class ApiService
 
     /** Cache flag backing the login cooldown above. */
     protected const LOGIN_COOLDOWN_KEY = 'api.login_cooldown';
+
+    /** Separate from the login cooldown so a refresh 429 never blocks logins. */
+    protected const REFRESH_COOLDOWN_KEY = 'api.refresh_cooldown';
+
+    /**
+     * Base request for every call to the HRIS API: client header, internal-CA
+     * verification and a timeout. Use this instead of the Http facade.
+     */
+    public function http(int $timeout = 10): PendingRequest
+    {
+        return Http::baseUrl(config('services.api.base_url'))
+            ->withHeaders(['X-HRIS-Client' => config('services.api.client_id')])
+            ->withOptions([
+                'verify' => config('services.api.ca_bundle') ?: config('services.api.verify_ssl', true),
+            ])
+            ->timeout($timeout);
+    }
 
     /**
      * Authenticate against the external API.
@@ -70,15 +83,12 @@ class ApiService
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             try {
-                // http_errors => false so 4xx/5xx come back as normal
-                // responses and are classified explicitly below.
-                $response = $this->client->post('auth/login', [
-                    'json' => $credentials,
-                    'http_errors' => false,
-                ]);
+                // 4xx/5xx come back as normal responses and are classified
+                // explicitly below.
+                $response = $this->http()->post('auth/login', $credentials);
 
-                $statusCode = $response->getStatusCode();
-                $body = json_decode($response->getBody()->getContents(), true);
+                $statusCode = $response->status();
+                $body = $response->json();
                 // The API signals business errors (bad password, locked/disabled
                 // account, etc.) via a `message` in the body — capture it so it
                 // can be logged and shown to the user instead of a generic line.
@@ -95,6 +105,7 @@ class ApiService
                     return [
                         'success' => true,
                         'data' => $body,
+                        'refresh_cookie' => $this->refreshCookieFrom($response),
                     ];
                 }
 
@@ -149,7 +160,7 @@ class ApiService
                 // Start a short cooldown so the rest of the app stops calling
                 // the endpoint too until the window clears.
                 if ($statusCode === 429) {
-                    $retryAfter = (int) $response->getHeaderLine('Retry-After');
+                    $retryAfter = (int) $response->header('Retry-After');
                     $cooldown = $retryAfter > 0 ? $retryAfter : self::LOGIN_COOLDOWN_SECONDS;
                     Cache::put(self::LOGIN_COOLDOWN_KEY, true, now()->addSeconds($cooldown));
 
@@ -199,7 +210,7 @@ class ApiService
                     'api_message' => $apiMessage,
                     'has_token' => isset($body['token']),
                 ]);
-            } catch (\GuzzleHttp\Exception\ConnectException $e) {
+            } catch (ConnectionException $e) {
                 // Connection refused / DNS / timeout (cURL maps timeouts here).
                 $lastResult = [
                     'success' => false,
@@ -232,6 +243,133 @@ class ApiService
         }
 
         return $lastResult;
+    }
+
+    /**
+     * Ask HRIS whether the refresh token is still good. 'expired' means HRIS
+     * rejected it (401/403). Anything else that is not success (outage, 429,
+     * 5xx) is 'unavailable', so callers keep the user signed in and retry.
+     *
+     * @return array{status: 'ok'|'expired'|'unavailable', cookie: ?string}
+     *         `cookie` is set only when HRIS sent a replacement.
+     */
+    public function refresh(string $cookie): array
+    {
+        $unavailable = ['status' => 'unavailable', 'cookie' => null];
+
+        if (Cache::has(self::REFRESH_COOLDOWN_KEY)) {
+            return $unavailable;
+        }
+
+        try {
+            $response = $this->http((int) config('services.api.refresh_timeout', 5))
+                ->withHeaders(['Cookie' => $this->refreshCookieName() . '=' . $cookie])
+                ->post('auth/refresh');
+        } catch (\Exception $e) {
+            \Log::warning('Token refresh unreachable', ['message' => $e->getMessage()]);
+
+            return $unavailable;
+        }
+
+        $status = $response->status();
+
+        if ($status === 200 && !empty($response->json('token'))) {
+            return ['status' => 'ok', 'cookie' => $this->refreshCookieFrom($response)];
+        }
+
+        if ($status === 401 || $status === 403) {
+            return ['status' => 'expired', 'cookie' => null];
+        }
+
+        if ($status === 429) {
+            $retryAfter = (int) $response->header('Retry-After');
+            Cache::put(self::REFRESH_COOLDOWN_KEY, true, now()->addSeconds($retryAfter > 0 ? $retryAfter : self::LOGIN_COOLDOWN_SECONDS));
+        }
+
+        \Log::warning('Token refresh failed', ['status' => $status]);
+
+        return $unavailable;
+    }
+
+    /**
+     * Revoke the signed-in user's refresh token at HRIS and drop it from the
+     * session. Call before invalidating the session. Best effort: HRIS being
+     * down never blocks a sign-out.
+     */
+    public function logout(): void
+    {
+        $cookie = $this->sessionRefreshCookie();
+        session()->forget(self::REFRESH_COOKIE_KEY);
+
+        if ($cookie === null) {
+            return;
+        }
+
+        try {
+            $this->http((int) config('services.api.logout_timeout', 3))
+                ->withHeaders(['Cookie' => $this->refreshCookieName() . '=' . $cookie])
+                ->post('auth/logout');
+        } catch (\Exception $e) {
+            \Log::info('HRIS logout failed (ignored)', ['message' => $e->getMessage()]);
+        }
+    }
+
+    /** Keep (or clear) this session's refresh cookie. */
+    public function storeRefreshCookie(?string $cookie): void
+    {
+        if ($cookie === null) {
+            session()->forget(self::REFRESH_COOKIE_KEY);
+
+            return;
+        }
+
+        session([self::REFRESH_COOKIE_KEY => Crypt::encryptString($cookie)]);
+    }
+
+    /** The stored refresh cookie, or null when there is none or it is unreadable. */
+    public function sessionRefreshCookie(): ?string
+    {
+        $stored = session(self::REFRESH_COOKIE_KEY);
+
+        if (!is_string($stored)) {
+            return null;
+        }
+
+        try {
+            return Crypt::decryptString($stored);
+        } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+            return null;
+        }
+    }
+
+    protected function refreshCookieName(): string
+    {
+        return 'hrisRefreshToken_' . config('services.api.client_id');
+    }
+
+    /**
+     * The refresh cookie's value from the Set-Cookie headers. Null when HRIS
+     * sent none, or is clearing it.
+     */
+    protected function refreshCookieFrom(Response $response): ?string
+    {
+        $prefix = $this->refreshCookieName() . '=';
+
+        foreach ($response->toPsrResponse()->getHeader('Set-Cookie') as $header) {
+            if (!str_starts_with($header, $prefix)) {
+                continue;
+            }
+
+            if (preg_match('/;\s*max-age\s*=\s*0\s*(;|$)/i', $header)) {
+                return null;
+            }
+
+            $value = trim(explode(';', substr($header, strlen($prefix)), 2)[0]);
+
+            return $value !== '' ? $value : null;
+        }
+
+        return null;
     }
 
     /**
@@ -330,7 +468,7 @@ class ApiService
     protected function fetchDirectory(string $path): ?array
     {
         try {
-            $response = Http::timeout(10)->get(config('services.api.base_url') . $path);
+            $response = $this->http()->get($path);
 
             if (!$response->ok()) {
                 \Log::warning('Directory lookup failed', [

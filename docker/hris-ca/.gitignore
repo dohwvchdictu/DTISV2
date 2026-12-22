@@ -1,0 +1,3 @@
+# Certificates are placed here on the server, never committed.
+*
+!.gitignore

@@ -32,7 +32,17 @@ return [
     ],
 
     'api' => [
-        'base_url' => env('API_BASE_URL'),
+        // HRIS API. Callers append paths, so it always ends in one slash.
+        'base_url' => rtrim((string) env('API_BASE_URL'), '/') . '/',
+        // Sent as X-HRIS-Client; HRIS names its refresh cookie after it.
+        'client_id' => env('HRIS_CLIENT_ID', 'dtis'),
+        // HRIS uses the DOHWV internal CA: path to that root certificate (PEM).
+        'ca_bundle' => env('HRIS_CA_BUNDLE'),
+        // Turn off for local development only.
+        'verify_ssl' => (bool) env('HRIS_VERIFY_SSL', true),
+        // Both run inside a user's request, so they give up quickly.
+        'refresh_timeout' => 5,
+        'logout_timeout' => 3,
         // API-issued JWTs live for 5 minutes; refresh once they pass 4.
         'token_ttl' => env('API_TOKEN_TTL', 300),
         'refresh_threshold' => env('API_TOKEN_REFRESH_THRESHOLD', 240),

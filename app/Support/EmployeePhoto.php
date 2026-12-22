@@ -2,7 +2,7 @@
 
 namespace App\Support;
 
-use Illuminate\Support\Facades\Http;
+use App\Services\ApiService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -92,9 +92,9 @@ class EmployeePhoto
         }
 
         try {
-            $response = Http::withToken($token)
-                ->timeout(self::FETCH_TIMEOUT_SECONDS)
-                ->get(config('services.api.base_url') . 'employee/image/' . urlencode($employee['photoUrl']));
+            $response = app(ApiService::class)->http(self::FETCH_TIMEOUT_SECONDS)
+                ->withToken($token)
+                ->get('employee/image/' . urlencode($employee['photoUrl']));
 
             if ($response->successful() && strlen($response->body()) > self::MIN_IMAGE_BYTES) {
                 Storage::disk('public')->put($path, $response->body());

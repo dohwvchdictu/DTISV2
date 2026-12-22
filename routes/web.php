@@ -27,6 +27,7 @@ use App\Livewire\Views\IncomingDetail;
 use App\Livewire\Views\PendingDetail;
 use App\Livewire\Views\QrReceive;
 use App\Livewire\Views\RoutingLogbook;
+use App\Services\ApiService;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -92,7 +93,8 @@ Route::middleware(['jwt.auth'])->group(function () {
     Route::get('/employee/image/{filename}', [Navbar::class, 'getEmployeePhoto'])->name('employee.photo');
 
     /** Logout */
-    Route::post('/logout', function () {
+    Route::post('/logout', function (ApiService $api) {
+        $api->logout();
         session()->invalidate();
         session()->regenerateToken();
         return redirect()->route('login');
